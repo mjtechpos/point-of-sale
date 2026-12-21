@@ -1,0 +1,60 @@
+name: Build Android app
+# Run it from the Actions tab (Run workflow), or push a tag such as v1.0.3 to also attach the APK to a GitHub Release.
+on: { workflow_dispatch: {}, push: { tags: ['v*'] } }
+
+permissions:
+  contents: write   # lets a tag build attach the APK to a Release
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    env:
+      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      VITE_STORE_ID: ${{ secrets.VITE_STORE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+
+      # A tag like v1.0.3 becomes the app version (1.0.3); a manual run uses the version in package.json.
+      - name: App version from tag
+        if: github.ref_type == 'tag'
+        run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+
+      # Signed release APK when the 4 signing secrets exist (README, "Release signing"); otherwise a debug APK that installs anywhere.
+      - name: Prepare signing key
+        id: sign
+        env: { KS_B64: '${{ secrets.ANDROID_KEYSTORE_BASE64 }}' }
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew ${{ steps.sign.outputs.signed == 'true' && 'assembleRelease' || 'assembleDebug' }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MjTech-POS-android-apk
+          path: android/app/build/outputs/apk/**/*.apk
+      - name: Attach to the GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with: { files: 'android/app/build/outputs/apk/**/*.apk' }

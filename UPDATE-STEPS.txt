@@ -1,0 +1,14 @@
+WHOLESALE-ONLY BUILD + SINGLE BOTTLES FOR EVERY BRAND
+=====================================================
+No SQL / Supabase change. No stored data is changed or deleted.
+
+1) Sign-in screen no longer has the Bar / Wholesale switch. The app opens straight into Wholesale
+   (internal id stays "retail", so saved items, sales and cloud sync keep working).
+2) Every item can be sold as ONE bottle. Lagers (Beer) now show: Bottle | Half crate | Crate.
+   Other items show: Bottle | Box. The Bottle price is the "Price per bottle" you already set on the item.
+   Items with no crate/box set up simply show "Add to Order" for one bottle.
+3) Stock is still counted in bottles, so a single bottle sale takes exactly 1 off the stock.
+4) Excel export is Wholesale only; "Bar and Wholesale" wording removed from the screens.
+
+FILES CHANGED: src/App.tsx, src/auth/AuthGate.tsx, src/ItemEditModal.tsx, src/exportExcel.ts,
+               src/brand.ts, src/BusinessModal.tsx, .env.example
