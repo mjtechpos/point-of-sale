@@ -10,7 +10,7 @@ type Rec = { id: string; data: any };
 
 export async function syncMutableRecords(
   supabase: any, storeId: string, state: any, table: string, name: string, local: Rec[], pristine: (d: any) => boolean,
-  apply: (incoming: Rec[], removed: string[]) => void, tombstones: boolean,
+  apply: (incoming: Rec[], removed: string[]) => void, tombstones: boolean, readOnly?: boolean
 ): Promise<string> {
   const hashes: Record<string, string> = { ...(state[name + 'Hashes'] || {}) };
   let cursor: string = state[name + 'Cursor'] || '1970-01-01T00:00:00Z';
@@ -48,7 +48,7 @@ export async function syncMutableRecords(
     if (hashes[r.id] !== JSON.stringify(r.data) && !(hashes[r.id] === undefined && pristine(r.data))) rows.push({ store_id: storeId, id: r.id, data: r.data, deleted: false });
   });
   if (tombstones) Object.keys(hashes).forEach(id => { if (hashes[id] !== TOMB && !after.has(id)) rows.push({ store_id: storeId, id, data: {}, deleted: true }); });
-  for (let i = 0; i < rows.length; i += 200) {
+  for (let i = 0; !readOnly && i < rows.length; i += 200) {
     const chunk = rows.slice(i, i + 200);
     const { error: err } = await supabase.from(table).upsert(chunk, { onConflict: 'store_id,id' });
     if (err) throw err;

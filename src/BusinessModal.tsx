@@ -12,6 +12,7 @@ export default function BusinessModal({ business, config, onSaveConfig, onSave, 
   const [baseUnit, setBaseUnit] = useState(config?.baseUnit || '');
   const [feat, setFeat] = useState<Record<string, boolean>>({ ...(config?.features || {}) });
   const [f, setF] = useState<BusinessInfo>({ ...business });
+  const [vat, setVat] = useState({ vatOn: !!config?.vatOn, zraBranchId: config?.zraBranchId || '', zraDeviceSerial: config?.zraDeviceSerial || '' });
   const set = (patch: Partial<BusinessInfo>) => setF(prev => ({ ...prev, ...patch }));
   const input = 'w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-slate-100 mt-1 focus:outline-none focus:border-amber-500';
   const lab = 'text-xs text-slate-400 font-bold';
@@ -33,7 +34,7 @@ export default function BusinessModal({ business, config, onSaveConfig, onSave, 
           e.preventDefault();
           if (config && onSaveConfig) {
             const categories = Array.from(new Set(cats.split('\n').map(x => x.trim()).filter(Boolean)));
-            onSaveConfig({ ...config, categories: categories.length ? categories : config.categories, baseUnit: baseUnit.trim() || config.baseUnit, features: feat });
+            onSaveConfig({ ...config, categories: categories.length ? categories : config.categories, baseUnit: baseUnit.trim() || config.baseUnit, features: feat, ...(vat.vatOn || config.vatOn !== undefined ? vat : {}) });
           }
           onSave(clean());
         }}
@@ -85,6 +86,18 @@ export default function BusinessModal({ business, config, onSaveConfig, onSave, 
             </details>
           </>
         )}
+
+        {config && <>
+          <p className={head}>VAT</p>
+          <label className={check}><input type="checkbox" checked={vat.vatOn} onChange={e => setVat({ ...vat, vatOn: e.target.checked })} /> My business is VAT-registered. My prices already include VAT.</label>
+          {vat.vatOn && <>
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className={lab}>ZRA branch ID</label><input className={input} value={vat.zraBranchId} onChange={e => setVat({ ...vat, zraBranchId: e.target.value.trim() })} /></div>
+              <div><label className={lab}>ZRA device serial</label><input className={input} value={vat.zraDeviceSerial} onChange={e => setVat({ ...vat, zraDeviceSerial: e.target.value.trim() })} /></div>
+            </div>
+            <p className="text-[11px] text-slate-500">Set the VAT category on each item under Stock. This does not send anything to ZRA.</p>
+          </>}
+        </>}
 
         <p className={head}>Receipt layout</p>
         <div className="grid grid-cols-2 gap-3">

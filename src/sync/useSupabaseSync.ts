@@ -23,7 +23,8 @@ import { deriveMoves, mergePulled, pickStock, sig, sigOfJson, sumPending } from 
  * Runs on sign-in, every 30 s, when the network returns, and right after each sale/shift is queued.
  * Offline = every step is skipped and retried later; nothing is lost.
  */
-export function useSupabaseSync({ outbox, setOutbox, products, setProducts, collections, tabs, setTabs, business, setBusiness, credit, config, setConfig, configDefault, storeId, workspace }: {
+export function useSupabaseSync({ outbox, setOutbox, products, setProducts, collections, tabs, setTabs, business, setBusiness, credit, config, setConfig, configDefault, storeId, workspace, readOnly }: {
+  readOnly?: boolean; // auditor: download only, never upload
   outbox: any[]; setOutbox: any; products: any[]; setProducts: any; collections: Record<string, any>;
   tabs: any[]; setTabs: any; business: any; setBusiness: any; // open bar tabs and the business details are synced too
   credit: { customers: any[]; setCustomers: any; policy: any; setPolicy: any }; // credit customers (with limits) and the credit rules
@@ -57,7 +58,7 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
     setError('');
     try {
       // 1. PUSH outbox (sales, closed shifts)
-      for (const item of ref.current.outbox) {
+      for (const item of readOnly ? [] : ref.current.outbox) {
         if (item.failed) continue;
         const table = item.table || 'sales';
         const row: any = table === 'closed_shifts'
@@ -88,10 +89,10 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
       }
       const hashes0: Record<string, string> = ref.current.hashes;
       const ledger0 = ref.current.ledger || { acct: {}, moves: [] };
-      const derived = deriveMoves(ref.current.products, hashes0, ledger0.acct || {});
+      const derived = deriveMoves(readOnly ? [] : ref.current.products, hashes0, ledger0.acct || {});
       let acct: Record<string, any> = derived.acct;
-      let queue: any[] = [...(ledger0.moves || []), ...derived.moves.map(m => ({ id: uid(), productId: m.productId, d: m.d, ts: Date.now() }))];
-      if (derived.moves.length) setLedger({ acct, moves: queue }); // saved together: the moves AND what they account for
+      let queue: any[] = readOnly ? [] : [...(ledger0.moves || []), ...derived.moves.map(m => ({ id: uid(), productId: m.productId, d: m.d, ts: Date.now() }))];
+      if (!readOnly && derived.moves.length) setLedger({ acct, moves: queue }); // saved together: the moves AND what they account for
       while (queue.length) {
         const chunk = queue.slice(0, 200);
         const { error: err } = await supabase.from('stock_moves').upsert(
@@ -107,7 +108,7 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
       const sortKey: Record<string, string> = { sales: 'ts', closed_shifts: 'closedAt', stock_log: 'ts', expenses: 'ts', refunds: 'ts', drawers: 'ts', credit_payments: 'ts' };
       const nextCursors: Record<string, string> = { ...ref.current.cursors };
       for (const table of ['sales', 'closed_shifts', 'stock_log', 'expenses', 'refunds', 'drawers', 'credit_payments']) {
-        let c: string = nextCursors[table] || new Date(Date.now() - 60 * 86400000).toISOString(); // first pull: last 60 days
+        let c: string = nextCursors[table] || new Date(readOnly ? 0 : Date.now() - 60 * 86400000).toISOString(); // first pull: last 60 days (auditor: everything)
         for (;;) {
           const { data, error: err } = await supabase.from(table).select('id, payload, received_at')
             .eq('store_id', storeId).gt('received_at', new Date(Date.parse(c) - 10000).toISOString()) // 10 s overlap, de-duplicated below
@@ -153,7 +154,7 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
 
       // 3. PUSH catalog changes: new products, and products whose name/price/etc. we changed (stock numbers never go this way)
       const nextHashes = merged.hashes;
-      const dirty = merged.list.filter(p => nextHashes[p.id] === undefined || sigOfJson(nextHashes[p.id]) !== sig(p));
+      const dirty = readOnly ? [] : merged.list.filter(p => nextHashes[p.id] === undefined || sigOfJson(nextHashes[p.id]) !== sig(p));
       for (let i = 0; i < dirty.length; i += 200) {
         const chunk = dirty.slice(i, i + 200);
         const { error: err } = await supabase.from('products')
@@ -168,7 +169,7 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
       let mutProblem = '';
       const runMutable = async (table: string, name: string, local: { id: string; data: any }[], pristine: (d: any) => boolean,
                                 apply: (incoming: { id: string; data: any }[], removed: string[]) => void, tombstones: boolean) => {
-        const problem = await syncMutableRecords(supabase, storeId, mutNext, table, name, local, pristine, apply, tombstones);
+        const problem = await syncMutableRecords(supabase, storeId, mutNext, table, name, local, pristine, apply, tombstones, readOnly);
         if (problem) mutProblem = problem;
       };
       await runMutable('open_tabs', 'tabs', (ref.current.tabs || []).map((t: any) => ({ id: String(t.id), data: t })), () => false,
@@ -197,7 +198,7 @@ export function useSupabaseSync({ outbox, setOutbox, products, setProducts, coll
       setMut(mutNext);
       if (mutProblem) setError(mutProblem);
       setHashes(nextHashes);
-      setLedger({ acct, moves: queue });
+      if (!readOnly) setLedger({ acct, moves: queue });
       setLastPull(cursor);
       setLastSync(Date.now());
     } catch (e: any) {

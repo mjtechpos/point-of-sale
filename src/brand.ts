@@ -12,7 +12,7 @@ export const BRAND = {
   product: (env.VITE_BRAND_PRODUCT as string) || 'MjTech Point Of Sale',
   lead: (env.VITE_BRAND_LEAD as string) ?? 'MjTech',
   tail: (env.VITE_BRAND_TAIL as string) ?? ' POS',
-  tagline: (env.VITE_BRAND_TAGLINE as string) ?? 'Wholesale Suite',
+  tagline: (env.VITE_BRAND_TAGLINE as string) ?? '',
 };
 
 /** The developer (maker of the software): shown small on printed receipts and as a support contact in the app. */

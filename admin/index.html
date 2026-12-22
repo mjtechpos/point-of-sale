@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POS Admin</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:720px;margin:auto;padding:16px;background:#0f172a;color:#e2e8f0}
+  input,button{font:inherit;padding:10px;margin:4px 0;border-radius:8px;border:1px solid #334155;background:#1e293b;color:inherit}
+  button{cursor:pointer;background:#f59e0b;color:#0f172a;border:0;font-weight:700}
+  article{border:1px solid #334155;border-radius:12px;padding:12px;margin:10px 0}
+  p{margin:4px 0;overflow-wrap:anywhere} img{background:#fff;max-width:200px}
+</style>
+</head>
+<body>
+<h1>POS Admin</h1>
+<p id="msg"></p>
+<div id="app"></div>
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { URL, KEY } from './config.js';
+const db = createClient(URL, KEY);
+const app = document.getElementById('app'), msg = document.getElementById('msg');
+// textContent everywhere: shop names are typed by strangers
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const show = (...n) => app.replaceChildren(...n);
+const check = r => { if (r.error) throw r.error; return r.data; };
+const run = fn => async () => { msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } };
+
+async function call(body) {
+  const { data, error } = await db.functions.invoke('platform-admin', { body });
+  if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
+  render(data.rows, data.history);
+}
+
+function login() {
+  const email = el('input', { type: 'email', placeholder: 'Email' }), pass = el('input', { type: 'password', placeholder: 'Password' });
+  show(email, pass, el('button', { textContent: 'Sign in', onclick: run(async () => {
+    check(await db.auth.signInWithPassword({ email: email.value, password: pass.value }));
+    await twoFactor();
+  }) }));
+}
+
+async function twoFactor() {
+  const factors = check(await db.auth.mfa.listFactors());
+  let id = factors.totp[0]?.id, qr = null;
+  if (!id) { // first time: set up an authenticator app
+    for (const f of factors.all.filter(f => f.status !== 'verified')) await db.auth.mfa.unenroll({ factorId: f.id });
+    const e = check(await db.auth.mfa.enroll({ factorType: 'totp' }));
+    id = e.id; qr = el('div', {}, el('p', { textContent: 'Scan this in an authenticator app, then enter the code.' }), el('img', { src: e.totp.qr_code }));
+  }
+  const code = el('input', { inputMode: 'numeric', placeholder: '6-digit code' });
+  show(...(qr ? [qr] : []), code, el('button', { textContent: 'Verify', onclick: run(async () => {
+    check(await db.auth.mfa.challengeAndVerify({ factorId: id, code: code.value.trim() }));
+    await call({ action: 'list' });
+  }) }));
+}
+
+function render(rows, history) {
+  const day = d => d ? new Date(d).toLocaleDateString() : 'never';
+  const out = el('button', { textContent: 'Sign out', onclick: run(async () => { await db.auth.signOut(); login(); }) });
+  show(out, el('p', { textContent: `${rows.length} businesses` }), ...rows.map(b => {
+    const amount = el('input', { type: 'number', placeholder: 'Amount (K)' });
+    const months = el('input', { type: 'number', value: 1, min: 1, max: 36, title: 'Months' });
+    const ref = el('input', { placeholder: 'Mobile money reference' });
+    return el('article', {},
+      el('h3', { textContent: b.name + (b.suspended ? ' (suspended)' : '') }),
+      el('p', { textContent: `${b.business_type} · ${b.users} users · joined ${day(b.created_at)}` }),
+      el('p', { textContent: `Owner: ${b.owners.join(', ') || 'none'}` }),
+      el('p', { textContent: `Last sale: ${day(b.lastSale)} · Paid until: ${day(b.paidUntil)}` }),
+      ...b.payments.map(p => el('p', { textContent: `${day(p.paid_at)}: K${p.amount}, ${p.months} month(s) ${p.reference || ''}` })),
+      amount, months, ref,
+      el('button', { textContent: 'Record payment', onclick: run(async () => {
+        if (!(amount.value > 0) || !confirm(`Record K${amount.value} for ${months.value} month(s) from ${b.name}?`)) return;
+        await call({ action: 'pay', businessId: b.id, amount: amount.value, months: months.value, reference: ref.value });
+      }) }),
+      ' ',
+      el('button', { textContent: 'Start 14-day trial', hidden: !!b.paidUntil, onclick: run(async () => {
+        const d = new Date(); d.setDate(d.getDate() + 14);
+        if (confirm(`Give ${b.name} a 14-day trial?`)) await call({ action: 'setDate', businessId: b.id, date: d.toLocaleDateString('en-CA') });
+      }) }),
+      ' ',
+      el('button', { textContent: 'Email password reset code', hidden: !b.ownerEmails.length, onclick: run(async () => {
+        for (const email of b.ownerEmails) if (confirm(`Send a reset code to ${email}?`)) {
+          check(await db.auth.resetPasswordForEmail(email));
+          msg.textContent = `Code sent to ${email}. They enter it in the POS under "Forgot password?".`;
+        }
+      }) }),
+      ' ',
+      correct(b),
+      ' ',
+      el('button', { textContent: b.suspended ? 'Reactivate' : 'Suspend', onclick: run(async () => {
+        if (confirm(`Change status of ${b.name}?`)) await call({ action: 'suspend', businessId: b.id, suspended: !b.suspended });
+      }) }));
+  }), el('h3', { textContent: 'Recent actions' }),
+    ...history.map(h => el('p', { textContent: `${day(h.at)}: ${rows.find(r => r.id === h.business_id)?.name || ''}, ${h.action}` })));
+}
+
+// fix a payment entered by mistake
+function correct(b) {
+  const date = el('input', { type: 'date', value: b.paidUntil || '' });
+  return el('details', {}, el('summary', { textContent: 'Correct the paid-until date' }), date,
+    el('button', { textContent: 'Save date', onclick: run(async () => {
+      if (date.value && confirm(`Set ${b.name} paid until ${date.value}?`)) await call({ action: 'setDate', businessId: b.id, date: date.value });
+    }) }));
+}
+
+login();
+</script>
+</body>
+</html>

@@ -47,3 +47,26 @@ img, svg, video { max-width: 100%; }
 }
 /* Never let a wide table or long word push the page sideways */
 table { max-width: 100%; }
+
+/* ---------- Dark mode: blue glow background (light mode is unchanged) ---------- */
+:root:not([data-theme='light']) .app-bg {
+  background: radial-gradient(ellipse 90% 75% at 50% 70%, #1d3282 0%, #162456 40%, #0b1022 100%);
+}
+:root:not([data-theme='light']) .app-main { background: transparent; }
+
+/* ---------- Phones (Android), upright or sideways ---------- */
+@media (max-width: 767px), (max-height: 500px) {
+  .app-main > div.p-6, .app-main > div > div.p-6 { padding: 0.75rem; }
+  .app-main > .px-6 { padding-left: 0.75rem; padding-right: 0.75rem; }
+  /* Pop-ups always fit the screen and scroll inside */
+  .fixed.inset-0.z-50 { padding: 0.5rem; }
+  .fixed.inset-0.z-50 > * { max-height: calc(100dvh - 1rem); overflow-y: auto; }
+  .phone-drawer, .phone-sheet { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+/* Sideways: the search area and items scroll together so items stay reachable */
+@media (max-height: 500px) {
+  .phone-catalog { overflow-y: auto; }
+  .phone-catalog > * { flex-shrink: 0; }
+}
+#root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); }
+.app-bg.h-screen { height: 100%; }

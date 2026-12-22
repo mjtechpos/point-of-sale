@@ -1,3 +1,4 @@
+import logo from '../assets/logo.png';
 import React, { useEffect, useState } from 'react';
 import PasswordInput from './PasswordInput';
 import { BRAND, DEVELOPER, EMPTY_BUSINESS } from '../brand';
@@ -8,7 +9,7 @@ import { hashPassword, newSalt, uid } from './crypto';
 import { BUSINESS_TYPES, configForType } from '../presets';
 import { LEGACY_BUSINESS_ID, Membership, createBusiness, fetchMemberships, fetchTeam, normalizeMemberships, workspaceKey } from './tenant';
 
-export type Role = 'owner' | 'staff';
+export type Role = 'owner' | 'staff' | 'auditor';
 export interface User { id: string; email: string; name: string; role: Role }
 
 /**
@@ -17,7 +18,7 @@ export interface User { id: string; email: string; name: string; role: Role }
  */
 const membershipsOf = (acc: any): Membership[] =>
   acc?.memberships === undefined
-    ? [{ businessId: LEGACY_BUSINESS_ID, name: 'My business', type: 'komboni', role: acc?.role === 'owner' ? 'owner' : 'staff' }]
+    ? [{ businessId: LEGACY_BUSINESS_ID, name: 'My business', type: 'komboni', role: acc?.role === 'owner' || acc?.role === 'auditor' ? acc.role : 'staff' }]
     : normalizeMemberships(acc.memberships);
 
 // Owner recovery code: lets the OWNER set a new password on this device with no internet or email.
@@ -50,7 +51,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
   const [accPw, setAccPw] = useState('');
   const [newBiz, setNewBiz] = usePersistentState('auth:newBusiness', { email: '', name: '', type: '' }); // typed at sign-up, used after the email is confirmed
   const [bizForm, setBizForm] = useState({ name: '', type: '' });
-  const [asRole, setAsRole] = usePersistentState('auth:lastRole', 'staff');
+  const [asRole, setAsRole] = useState<Role>('owner') // only owners get this choice; team members always open as staff;
   const [screen, setScreen] = useState<'login' | 'recover' | 'signup'>('login');
   const [stage, setStage] = useState<'email' | 'code'>('email');
   const [method, setMethod] = useState<'email' | 'owner'>(supabase ? 'email' : 'owner');
@@ -106,7 +107,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
   if (account && session && myBusiness) {
     const user: User = {
       id: account.id, email: account.email, name: account.name,
-      role: myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
+      role: myBusiness.role === 'auditor' ? 'auditor' : myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
     };
     // the people of THIS business only, each with their role here
     const people = staff.filter((s: any) => membershipsOf(s).some(m => m.businessId === sessionBiz))
@@ -146,9 +147,11 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
 
   /** Final gate: the business and the role chosen on the sign-in screen. */
   const enterBusiness = (acc: any, m: Membership, role: Role = m.role) => {
+    if (m.role === 'auditor') role = 'auditor';
     if (role === 'owner' && m.role !== 'owner') { setMsg('You are staff here, not the owner.'); return false; }
-    // two shops: an owner must give that shop's own password before it opens
-    if (supabase && m.role === 'owner' && membershipsOf(acc).filter(x => x.role === 'owner').length > 1) {
+    // The sign-in password opens the owner's FIRST shop. Only the second shop asks for its own password.
+    const firstOwned = membershipsOf(acc).find(x => x.role === 'owner');
+    if (supabase && m.role === 'owner' && m.businessId !== firstOwned?.businessId) {
       setShopPw(''); setAccPw(''); setMsg(''); setPending({ acc, mode: 'unlock', m, role });
       // no password yet? ask the owner to create one straight away
       supabase.rpc('check_shop_password', { p_business: m.businessId, p_password: '' }).then(({ data }) => {
@@ -193,7 +196,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
       const mine = newBiz.email === acc.email;
       setBizForm({ name: mine ? newBiz.name : '', type: mine ? newBiz.type : '' });
       setPending({ acc, mode: 'setup' });
-    } else if (ms.length === 1) enterBusiness(acc, ms[0], role);
+    } else if (ms.length === 1 && (role || ms[0].role !== 'owner')) enterBusiness(acc, ms[0], role); // owners choose Owner or Staff first
     else setPending({ acc, mode: 'pick' });
   };
 
@@ -319,17 +322,17 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
       </div>
     </div>
   );
-  const rolePicker = seg('Sign in as', [['staff', 'Staff'], ['owner', 'Owner']], asRole, setAsRole);
+  const rolePicker = seg('Sign in as', [['staff', 'Staff'], ['owner', 'Owner']], asRole, v => setAsRole(v as Role));
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 relative">
+    <div className="app-bg min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 relative">
       <button onClick={onToggleTheme} className="absolute top-4 right-4 p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-100" title="Toggle light/dark">
         {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
       </button>
 
       <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-7 shadow-2xl space-y-5">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-xl bg-gradient-to-tr from-amber-500 to-indigo-600 flex items-center justify-center text-white shadow-lg"><Zap className="h-6 w-6" /></div>
+          <img src={logo} alt="MjTech" className="h-16 w-16 shrink-0 rounded-2xl bg-white object-contain shadow-lg" />
           <div>
             <h1 className="font-extrabold text-xl tracking-wide">{bizName || <>{BRAND.lead}<span className="text-amber-400">{BRAND.tail}</span></>}</h1>
             <p className="text-xs text-slate-400">{firstRun ? 'Register your shop' : pending ? (pending.mode === 'pick' ? 'Choose your shop' : pending.mode === 'unlock' ? 'Shop password' : 'Set up your shop') : screen === 'recover' ? 'Reset your password' : screen === 'signup' ? 'Register your shop' : 'Sign in to continue'}</p>
@@ -429,25 +432,26 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
 
         {pending?.mode === 'pick' && (
           <div className="space-y-2">
+            {membershipsOf(pending.acc).some(m => m.role === 'owner') && rolePicker}
             <p className={label}>Which shop?</p>
-            {membershipsOf(pending.acc).map(m => (
+            {membershipsOf(pending.acc).filter(m => asRole !== 'owner' || m.role === 'owner' || !membershipsOf(pending.acc).some(x => x.role === 'owner')).map(m => (
               <button key={m.businessId} type="button" onClick={() => enterBusiness(pending.acc, m, m.role === 'owner' ? asRole : 'staff')}
                 className="w-full text-left bg-slate-950 border border-slate-800 hover:border-amber-500 rounded-xl px-4 py-3 transition-colors">
                 <p className="text-sm font-bold text-slate-100">{m.name}</p>
-                <p className="text-[11px] text-slate-500">{m.role === 'owner' ? 'Owner' : 'Staff'}</p>
+                <p className="text-[11px] text-slate-500">{m.role === 'auditor' ? 'Auditor, view only' : m.role !== 'owner' ? 'Staff' : m.businessId === membershipsOf(pending.acc).find(x => x.role === 'owner')?.businessId ? 'Main shop, opens with your sign-in password' : 'Second shop, has its own password'}</p>
               </button>
             ))}
-            {supabase && membershipsOf(pending.acc).filter(m => m.role === 'owner').length < 2 && <button type="button" className={link} onClick={() => { setBizForm({ name: '', type: '' }); setPending({ acc: pending.acc, mode: 'setup' }); }}>+ Add another shop</button>}
+            {supabase && membershipsOf(pending.acc).filter(m => m.role === 'owner').length < 2 && !membershipsOf(pending.acc).some(m => m.role === 'staff') && <button type="button" className={link} onClick={() => { setBizForm({ name: '', type: '' }); setPending({ acc: pending.acc, mode: 'setup' }); }}>+ Add another shop</button>}
             <button type="button" className={link + ' block'} onClick={() => { setPending(null); setScreen('login'); }}>Back to sign in</button>
           </div>
         )}
 
         {pending?.mode === 'unlock' && (
           <form onSubmit={unlockShop} className="space-y-3">
-            <div><label className={label}>{pending.unset ? 'New password for' : 'Password for'} {pending.m!.name}</label><input type="password" className={field} value={shopPw} onChange={e => setShopPw(e.target.value)} autoComplete="off" required minLength={6} /></div>
+            <div><label className={label}>{pending.unset ? 'New password for' : 'Password for'} {pending.m!.name}</label><PasswordInput className={field} value={shopPw} onChange={e => setShopPw(e.target.value)} autoComplete="off" required minLength={6} /></div>
             {msg && <p className="text-xs text-rose-400">{msg}</p>}
             {info && <p className="text-xs text-slate-400">{info}</p>}
-            {pending.forgot || /sign-in password is wrong/.test(msg) ? <div><label className={label}>Sign-in password</label><input type="password" className={field} value={accPw} onChange={e => setAccPw(e.target.value)} /></div> : null}
+            {pending.forgot || /sign-in password is wrong/.test(msg) ? <div><label className={label}>Sign-in password</label><PasswordInput className={field} value={accPw} onChange={e => setAccPw(e.target.value)} /></div> : null}
             {pending.unset && !pending.forgot && <p className="text-xs text-slate-400">Choose one that differs from your sign-in and other shop passwords.</p>}
             <button type="submit" disabled={busy} className="w-full bg-amber-500 text-slate-950 font-bold rounded-xl py-3">{pending.unset ? 'Save and open' : 'Open shop'}</button>
             {!pending.unset && <button type="button" className={link} onClick={() => { setPending({ ...pending, unset: true, forgot: true }); setShopPw(''); setAccPw(''); setMsg(''); setInfo('Enter a new shop password and your sign-in password.'); }}>Forgot shop password?</button>}

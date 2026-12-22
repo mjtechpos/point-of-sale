@@ -40,7 +40,7 @@ export async function handle(req: Request, env: Env, makeClient: MakeClient): Pr
     const { data: me } = await admin.from('memberships').select('role').eq('user_id', caller.id).eq('business_id', businessId).maybeSingle();
     if (me?.role !== 'owner') return reply(403, { error: 'Only the owner can manage staff.' });
 
-    const role = (r: any) => (r === 'owner' ? 'owner' : 'staff');
+    const role = (r: any) => (r === 'owner' || r === 'auditor' ? r : 'staff');
     const membership = async (id: string) =>
       (await admin.from('memberships').select('role').eq('user_id', id).eq('business_id', businessId).maybeSingle()).data;
     const otherBusinesses = async (id: string) =>

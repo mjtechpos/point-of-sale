@@ -7,6 +7,9 @@ export interface CatalogConfig {
   baseUnit: string;       // default base unit for a NEW product (stock is counted in it)
   packNames: string[];    // suggestions in the pack editor
   features: Record<string, boolean>; // which optional screens this business uses (see FEATURES)
+  vatOn?: boolean;          // VAT-registered: prices include VAT and receipts show how much
+  zraBranchId?: string;
+  zraDeviceSerial?: string;
 }
 
 /** Optional screens. Terminal, Sales, Stock, End of Day and Analytics are always on. */
@@ -41,5 +44,7 @@ export const configForType = (type: string | undefined | null): CatalogConfig =>
 export const withConfigDefaults = (c: Partial<CatalogConfig> | null | undefined, type?: string): CatalogConfig => {
   const d = configForType(type);
   const cats = Array.isArray(c?.categories) ? c!.categories!.map(s => String(s).trim()).filter(Boolean) : [];
-  return { categories: cats.length ? cats : d.categories, baseUnit: (c?.baseUnit || d.baseUnit).trim() || d.baseUnit, packNames: Array.isArray(c?.packNames) && c!.packNames!.length ? c!.packNames! : d.packNames, features: { ...d.features, ...(c?.features || {}) } };
+  return { categories: cats.length ? cats : d.categories, baseUnit: (c?.baseUnit || d.baseUnit).trim() || d.baseUnit, packNames: Array.isArray(c?.packNames) && c!.packNames!.length ? c!.packNames! : d.packNames, features: { ...d.features, ...(c?.features || {}) },
+    // only present once the owner has used them, so existing shops' settings are unchanged
+    ...(c?.vatOn !== undefined ? { vatOn: !!c.vatOn, zraBranchId: c.zraBranchId || '', zraDeviceSerial: c.zraDeviceSerial || '' } : {}) };
 };

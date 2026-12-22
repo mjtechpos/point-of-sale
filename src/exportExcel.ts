@@ -6,7 +6,7 @@
 import { Capacitor } from '@capacitor/core';
 import { readCollection } from './storage';
 
-type Opts = { currency: string; businessName: string; exportedBy: string; staffNames?: string[] };
+type Opts = { currency: string; businessName: string; exportedBy: string; staffNames?: string[]; workspace?: string };
 
 const WORKSPACES: [string, string][] = [['retail', 'Wholesale']]; // wholesale-only build
 const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
@@ -31,7 +31,7 @@ export async function downloadExcel(o: Opts) {
   const creditSales: Row[] = [], creditPays: Row[] = [];
   const staffSet = new Set<string>((o.staffNames || []).filter(Boolean));
 
-  for (const [wsId, wsName] of WORKSPACES) {
+  for (const [wsId, wsName] of (o.workspace ? [[o.workspace, 'Wholesale']] : WORKSPACES)) {
     const S = readCollection(`${wsId}:salesHistory`).sort((a, b) => a.ts - b.ts);
     const R = readCollection(`${wsId}:refunds`).sort((a, b) => a.ts - b.ts);
     const E = readCollection(`${wsId}:expenses`).filter(e => e.kind !== 'stockbuy').sort((a, b) => a.ts - b.ts); // stock bought with drawer cash is not an expense (cost is counted when sold)

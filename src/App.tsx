@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { 
+import { Menu, 
   ShoppingBag, 
   Wine, 
   Beer, 
@@ -63,6 +63,9 @@ import {
 } from 'recharts';
 import { usePersistentState, usePersistentCollection, resetAllData } from './storage';
 import { STORE_ID } from './sync/supabase';
+import AuditorView from './AuditorView';
+import { useSubscription } from './subscription';
+import ZraFields, { vatInside } from './vat';
 import { useSupabaseSync } from './sync/useSupabaseSync';
 import SyncModal from './sync/SyncModal';
 import TeamModal from './auth/TeamModal';
@@ -84,10 +87,12 @@ import QtyInput from './QtyInput';
 import ItemEditModal from './ItemEditModal';
 import PackEditor from './PackEditor';
 import { hasBox, nounOf, nounPlural, countUnit, pluralize, baseUnitOf, unitNoun, packsOf, stockText, boxesText, cleanPacks, packFields } from './packs';
-import { withConfigDefaults, CatalogConfig } from './presets';
+import { withConfigDefaults, CatalogConfig, BUSINESS_TYPES } from './presets';
 import { LEGACY_BUSINESS_ID } from './auth/tenant';
 import { downloadExcel } from './exportExcel';
 import { printHtml, buildEodReportHtml, buildReceiptHtml, sampleReceipt, buildReceiptText, normalizeWhatsAppNumber, whatsAppLink } from './printReport';
+import { BtPrintButton } from './btPrint';
+import logoMark from './assets/mark.png';
 
 // ============================ CONFIG ============================
 const CURRENCY = 'K';          // Zambian Kwacha
@@ -167,10 +172,17 @@ const INITIAL_TABS: any[] = [];
 
 export default function App({ user, auth, workspace, theme, onToggleTheme }: any) {
   const isOwner = user.role === 'owner';
+  const isAuditor = user.role === 'auditor';
   const WS: string = 'Retail'; // this build is wholesale only (internal id stays 'retail' so saved data and Supabase store ids keep working)
-  const WS_LABEL = 'Wholesale'; // internal id stays 'retail' so saved data and Supabase store ids keep working
+  const WS_LABEL = BUSINESS_TYPES.find(t => t.id === auth?.business?.type)?.label || 'Shop'; // shown per business (e.g. Pharmacy, Bar / liquor store); internal id stays 'retail' so saved data and Supabase store ids keep working
   const storeId: string = auth?.businessId || `${STORE_ID}-${workspace}`; // the business id IS the cloud store id
+  const subscription = useSubscription(storeId);
   const isWide = useMediaQuery('(min-width: 1024px)'); // sidebar expanded (labels + 256px)
+  // Phones (upright or sideways): menu slides in, and the order opens as its own screen
+  const isPhone = useMediaQuery('(max-width: 767px), (max-height: 500px)');
+  const showLabels = isWide || isPhone;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   // Navigation State
   const [activeTab, setActiveTab] = useState('pos'); // 'pos', 'tabs', 'inventory', 'eod', 'analytics'
   const [mode, setMode] = useState(WS); // fixed to this workspace
@@ -363,7 +375,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     outbox, setOutbox, products, setProducts, tabs: openTabs, setTabs: setOpenTabs, business: businessRaw, setBusiness,
     credit: { customers: creditCustomers, setCustomers: setCreditCustomers, policy: creditPolicy, setPolicy: setCreditPolicy },
     collections: { sales: setSalesHistory, closed_shifts: setClosedShifts, stock_log: setStockLog, expenses: setExpenses, refunds: setRefunds, drawers: setDrawers, credit_payments: setCreditPayments },
-    config: configRaw, setConfig, configDefault: withConfigDefaults(null, auth?.business?.type), storeId, workspace,
+    config: configRaw, setConfig, configDefault: withConfigDefaults(null, auth?.business?.type), storeId, workspace, readOnly: isAuditor || subscription.blocked, // a blocked shop keeps unsent records on the phone
   });
   const [showSync, setShowSync] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
@@ -558,7 +570,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     return t;
   }, [liveCreditPayments, shiftKey, isOwner, user.id, shiftCollected]);
 
-  const drawerStaff = useMemo(() => (auth?.staff || []).map((x: any) => ({ id: x.id, name: x.name || x.email, role: x.role })), [auth?.staff]);
+  const drawerStaff = useMemo(() => (auth?.staff || []).filter((x: any) => x.role !== 'auditor').map((x: any) => ({ id: x.id, name: x.name || x.email, role: x.role })), [auth?.staff]);
   const shiftDrawers = useMemo(() => drawers.filter((d: any) => d.closedAt >= shiftStart && (!d.deviceId || d.deviceId === deviceId)), [drawers, shiftStart, deviceId]);
 
   // ---------- REFUNDS ----------
@@ -633,7 +645,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     if (!isOwner || exporting) return;
     setExporting(true);
     try {
-      await downloadExcel({ currency: CURRENCY, businessName: bizName || BRAND.product, exportedBy: user.name, staffNames: (auth?.staff || []).map((x: any) => x.name) });
+      await downloadExcel({ currency: CURRENCY, businessName: bizName || BRAND.product, exportedBy: user.name, workspace, staffNames: (auth?.staff || []).map((x: any) => x.name) });
     } catch (e: any) {
       console.error('[export]', e);
       if (!/cancel/i.test(String(e?.message || e))) alert('Could not create the Excel file: ' + (e?.message || e)); // closing the share sheet is not an error
@@ -958,6 +970,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
   // Complete Order & Deduct Inventory + Track Units Sold
   const handleCompleteOrder = () => {
     if (cart.length === 0) return;
+    if (subscription.blocked) { alert(subscription.notice); return; }
 
     // Cash only: if the till person typed what the customer handed over, it must cover the total. Blank = exact money.
     const tendered = paymentMethod === 'cash' && amountReceived.trim() !== '' ? Number(amountReceived) : null;
@@ -999,6 +1012,12 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     const factor = 1 - discount / 100;
     const catTotal = (cat: string) =>
       cart.filter((i: any) => i.category === cat).reduce((a: number, i: any) => a + i.price * i.qty, 0) * factor;
+    // VAT is already inside the price: it is recorded and shown, never added on top
+    const vatOf = (i: any) => {
+      const cat = products.find((p: any) => p.id === i.id)?.vatCat || '';
+      return { vatCat: cat, vat: vatInside(i.price * i.qty * factor, cat) };
+    };
+    const vatTotal = config.vatOn ? Math.round(cart.reduce((a: number, i: any) => a + vatOf(i).vat, 0) * 100) / 100 : 0;
     const sale = {
       id: saleId,
       txId: `TX-${saleId.slice(0, 4).toUpperCase()}`,
@@ -1006,7 +1025,8 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
       timestamp: saleTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       time: saleTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       date: saleTime.toLocaleDateString(),
-      items: cart.map((i: any) => ({ productId: i.id, sku: i.sku, name: i.name, variant: i.selectedVariant || null, pack: i.pack || 'single', packUnit: i.packUnit || null, size: i.size || 1, price: i.price, cost: i.cost || 0, qty: i.qty })),
+      items: cart.map((i: any) => ({ productId: i.id, sku: i.sku, name: i.name, variant: i.selectedVariant || null, pack: i.pack || 'single', packUnit: i.packUnit || null, size: i.size || 1, price: i.price, cost: i.cost || 0, qty: i.qty, ...(config.vatOn ? vatOf(i) : {}) })),
+      ...(vatTotal ? { vat: vatTotal } : {}),
       itemsCount: cart.reduce((a: number, b: any) => a + b.qty, 0), // lines sold (a box counts as 1)
       bottlesCount: cart.reduce((a: number, b: any) => a + bottlesOf(b), 0),
       subtotal,
@@ -1374,19 +1394,29 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     });
   }, [scopedProducts, mode, selectedSubcat, searchQuery]);
 
+  if (isAuditor) return (<>
+    {showSync && <SyncModal sync={sync} onClose={() => setShowSync(false)} />}
+    <AuditorView name={user.name} shop={bizName || BRAND.product} workspace={workspace} currency={CURRENCY} money={money} sales={salesHistory} refunds={refunds} expenses={expenses}
+      drawers={drawers} openDrawers={openDrawers} closedShifts={closedShifts} stockLog={stockLog} creditPayments={creditPayments} staff={drawerStaff} products={products}
+      ledger={creditLedger} customers={creditCustomers} onRefresh={() => setShowSync(true)} syncLabel={sync.label} onLogout={auth.logout} />
+  </>);
+
   return (
-    <div className="flex h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden select-none">
+    <div className="app-bg flex h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden select-none">
       
       {/* LEFT NAVIGATION BAR */}
-      <aside style={{ width: isWide ? 256 : 80 }} className="shrink-0 overflow-hidden bg-slate-900 border-r border-slate-800 flex flex-col gap-3 p-4 z-20">
+      {isPhone && menuOpen && <div className="fixed inset-0 bg-black/60 z-30" onClick={() => setMenuOpen(false)} />}
+      <aside
+        style={{ width: showLabels ? 256 : 80 }}
+        onClick={e => { if (isPhone && (e.target as HTMLElement).closest('button')) setMenuOpen(false); }}
+        className={'shrink-0 overflow-hidden bg-slate-900 border-r border-slate-800 flex flex-col gap-3 p-4 ' + (isPhone ? `phone-drawer fixed inset-y-0 left-0 z-40 transition-transform ${menuOpen ? 'translate-x-0' : '-translate-x-full invisible'}` : 'z-20')}
+      >
         {/* Logo + menu scroll when the screen is short, so the user block and Sign out below are ALWAYS visible */}
         <div className="space-y-6 flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
           {/* Logo / Title */}
           <div className="flex items-center gap-3 px-2">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-amber-500 to-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/20">
-              <Zap className="h-6 w-6" />
-            </div>
-            <div className={isWide ? 'block' : 'hidden'}>
+            <img src={logoMark} alt="MjTech" className="h-10 w-10 shrink-0 rounded-xl bg-white object-contain shadow-lg" />
+            <div className={showLabels ? 'block' : 'hidden'}>
               {bizName ? (
                 <>
                   <h1 className="font-extrabold text-base leading-tight text-slate-100 max-w-[160px] break-words">{bizName}</h1>
@@ -1395,7 +1425,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               ) : (
                 <>
                   <h1 className="font-extrabold text-lg tracking-wide text-slate-100">{BRAND.lead}<span className="text-amber-400">{BRAND.tail}</span></h1>
-                  <p className="text-xs text-slate-400 font-medium">{BRAND.tagline}</p>
+                  {BRAND.tagline && <p className="text-xs text-slate-400 font-medium">{BRAND.tagline}</p>}
                 </>
               )}
             </div>
@@ -1426,13 +1456,13 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <item.icon className="h-5 w-5 shrink-0" />
-                  {isWide && <span className="whitespace-nowrap">{item.label}</span>}
+                  {showLabels && <span className="whitespace-nowrap">{item.label}</span>}
                 </div>
-                {item.id === 'tabs' && openTabs.length > 0 && isWide && (
+                {item.id === 'tabs' && openTabs.length > 0 && showLabels && (
                   <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-amber-500 text-slate-950">{openTabs.length}</span>
                 )}
                 {item.id === 'drawer' && needsDrawer && (
-                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">{isWide ? 'Open it' : '!'}</span>
+                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">{showLabels ? 'Open it' : '!'}</span>
                 )}
               </button>
             ))}
@@ -1442,7 +1472,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 transition-all"
             >
               <RefreshCw className={`h-5 w-5 shrink-0 ${sync.busy ? 'animate-spin' : ''}`} />
-              {isWide && <span className="whitespace-nowrap">Cloud Sync</span>}
+              {showLabels && <span className="whitespace-nowrap">Cloud Sync</span>}
             </button>
             {isOwner && (
               <button
@@ -1451,7 +1481,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                 className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-slate-400 hover:bg-slate-800/60 hover:text-slate-200 transition-all"
               >
                 <Settings className="h-5 w-5 shrink-0" />
-                {isWide && <span className="whitespace-nowrap">Settings</span>}
+                {showLabels && <span className="whitespace-nowrap">Settings</span>}
               </button>
             )}
           </nav>
@@ -1463,36 +1493,43 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
             <div className="w-8 h-8 shrink-0 rounded-full bg-slate-800 flex items-center justify-center font-bold text-xs text-amber-400 border border-slate-700">
               {(user.name || '?').slice(0, 2).toUpperCase()}
             </div>
-            <div className={(isWide ? 'block' : 'hidden') + ' text-xs min-w-0'}>
+            <div className={(showLabels ? 'block' : 'hidden') + ' text-xs min-w-0'}>
               <p className="font-bold text-slate-200 truncate">{user.name}</p>
               <p className="text-slate-500 capitalize">{user.role} · {isEodLocked ? 'Shift closed' : 'Shift open'}</p>
-              <p className="text-slate-500">{WS_LABEL} workspace</p>
+              <p className="text-slate-500">{WS_LABEL}</p>
               {isOwner && <p className="text-amber-400 font-mono" title="Total sales since this shift opened. Goes back to zero only when staff tap Close Shift.">Shift: {money(sidebar24h)}</p>}
               <button onClick={() => setShowSync(true)} className={`block text-left hover:text-slate-200 ${sync.failed > 0 ? 'text-rose-400' : sync.pending > 0 ? 'text-amber-400' : 'text-slate-500'}`}>
                 {sync.label}
               </button>
             </div>
           </div>
-          <div className={'flex gap-2 ' + (isWide ? 'flex-row' : 'flex-col')}>
+          <div className={'flex gap-2 ' + (showLabels ? 'flex-row' : 'flex-col')}>
             <button onClick={onToggleTheme} title="Light / dark mode" className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-xs font-bold">
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              {isWide && (theme === 'dark' ? 'Light' : 'Dark')}
+              {showLabels && (theme === 'dark' ? 'Light' : 'Dark')}
             </button>
             {auth.switchBusiness && <button onClick={auth.switchBusiness} title="Switch or add a shop" className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-xs font-bold">Shops</button>}
             <button onClick={auth.logout} title="Sign out" className="flex-1 flex items-center justify-center gap-2 py-2 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-slate-300 text-xs font-bold">
               <LogOut className="h-4 w-4" />
-              {isWide && 'Sign out'}
+              {showLabels && 'Sign out'}
             </button>
           </div>
-          {isOwner && isWide && (
+          {isOwner && showLabels && (
             <button onClick={handleResetAllData} className="text-[10px] text-slate-600 hover:text-rose-400 underline">Clear saved data</button>
           )}
         </div>
       </aside>
 
       {/* MAIN VIEW AREA */}
-      <main className="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-950">
-        
+      <main className="app-main flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-950">
+        {subscription.notice && <p role="alert" className="shrink-0 px-3 py-2 text-xs font-bold bg-amber-500 text-slate-950">{subscription.notice}</p>}
+        {isPhone && (
+          <div className="shrink-0 flex items-center gap-3 px-3 py-2 border-b border-slate-800 bg-slate-900">
+            <button onClick={() => setMenuOpen(true)} aria-label="Open menu" className="p-2.5 rounded-xl bg-slate-800 text-slate-200"><Menu className="h-5 w-5" /></button>
+            <span className="font-bold text-sm text-slate-100 truncate">{bizName || BRAND.product}</span>
+          </div>
+        )}
+
         {(activeTab === 'tabs' || activeTab === 'credits') && (
           <div className="shrink-0 px-6 pt-4 flex gap-2">
             {([['tabs', `Unpaid Orders${openTabs.length ? ` (${openTabs.length})` : ''}`], ['credits', 'Credit Customers']] as [string, string][]).map(([id, label]) => (
@@ -1506,7 +1543,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
         {activeTab === 'pos' && (
           <div className="flex-1 flex overflow-hidden">
             {/* Catalog Section */}
-            <div className="flex-1 min-w-0 flex flex-col p-4 lg:p-6 overflow-hidden border-r border-slate-800">
+            <div className="phone-catalog flex-1 min-w-0 flex flex-col p-3 md:p-4 lg:p-6 overflow-hidden border-r border-slate-800">
               
               {needsDrawer && (
                 <button onClick={() => setActiveTab('drawer')} className="mb-4 w-full text-left px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 text-sm font-bold flex items-center gap-2">
@@ -1546,7 +1583,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                 ) : (
                 <div className={`flex items-center justify-center gap-2 px-6 py-2.5 rounded-2xl text-sm font-bold w-full md:w-auto ${WS === 'Bar' ? 'bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg shadow-amber-500/20' : 'bg-gradient-to-r from-indigo-500 to-indigo-600 text-white shadow-lg shadow-indigo-500/20'}`}>
                     {WS === 'Bar' ? <Beer className="h-4 w-4" /> : <ShoppingBag className="h-4 w-4" />}
-                    {WS === 'Bar' ? 'Bar Operations' : 'Wholesale'}
+                    {WS === 'Bar' ? 'Bar Operations' : WS_LABEL}
                   </div>
                 )}
 
@@ -1595,7 +1632,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               </div>
 
               {/* Product Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 20, alignContent: 'start' }} className="flex-1 overflow-y-auto pr-1">
+              <div style={{ display: 'grid', gridTemplateColumns: isPhone ? 'repeat(auto-fill, minmax(150px, 1fr))' : 'repeat(auto-fill, minmax(290px, 1fr))', gap: isPhone ? 10 : 20, alignContent: 'start' }} className="flex-1 overflow-y-auto pr-1">
                 {filteredProducts.map(product => {
                   // Live count: what is still free after what staff already clicked into the order
                   const left = availOf(product);
@@ -1605,11 +1642,11 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                   return (
                     <div
                       key={product.id}
-                      className="bg-slate-900 border border-slate-800 rounded-3xl p-5 flex flex-col justify-between hover:border-slate-700 transition-all group"
+                      className="bg-slate-900 border border-slate-800 rounded-2xl md:rounded-3xl p-3 md:p-5 flex flex-col justify-between hover:border-slate-700 transition-all group"
                     >
                       <div>
-                        <div className="flex justify-between items-start gap-2 mb-2">
-                          <ProductThumb product={product} size={120} />
+                        <div className="flex flex-col md:flex-row justify-between items-start gap-2 mb-2">
+                          <ProductThumb product={product} size={isPhone ? 72 : 120} />
                           
                           {/* Stock Status Pill */}
                           <span className={`min-w-0 text-center leading-tight text-xs font-bold px-2.5 py-1 rounded-full ${
@@ -1690,7 +1727,10 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
             </div>
 
             {/* ORDER TICKET DRAWER */}
-            <div className="shrink-0 w-80 lg:w-96 bg-slate-900 flex flex-col border-l border-slate-800">
+            <div className={isPhone ? (cartOpen ? 'fixed inset-0 z-40 bg-slate-900 flex flex-col overflow-y-auto phone-sheet' : 'hidden') : 'shrink-0 w-80 lg:w-96 bg-slate-900 flex flex-col border-l border-slate-800'}>
+              {isPhone && (
+                <button onClick={() => setCartOpen(false)} className="shrink-0 text-left px-4 py-3 text-sm font-bold text-amber-400 border-b border-slate-800">Back to items</button>
+              )}
               <div className="p-4 border-b border-slate-800 flex items-center justify-between">
                 <div>
                   <h2 className="font-bold text-slate-100 text-base flex items-center gap-2">
@@ -1720,7 +1760,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               </div>
 
               {/* Itemized Cart List */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 min-h-[9rem] overflow-y-auto p-4 space-y-3">
                 {cart.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-slate-600">
                     <ShoppingBag className="h-12 w-12 stroke-[1.5] mb-2 opacity-50" />
@@ -1755,14 +1795,14 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                         <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg">
                           <button
                             onClick={() => updateQty(item.cartId, -1)}
-                            className="p-1 hover:text-amber-400 text-slate-400"
+                            className="p-3 md:p-1 hover:text-amber-400 text-slate-400"
                           >
                             <Minus className="h-3 w-3" />
                           </button>
                           <QtyInput value={item.qty} max={maxFor(item)} onCommit={n => setCartQty(item.cartId, n)} />
                           <button
                             onClick={() => updateQty(item.cartId, 1)}
-                            className="p-1 hover:text-amber-400 text-slate-400"
+                            className="p-3 md:p-1 hover:text-amber-400 text-slate-400"
                           >
                             <Plus className="h-3 w-3" />
                           </button>
@@ -1818,7 +1858,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                 <div className="grid grid-cols-2 gap-2 pt-2">
                   <button
                     disabled={cart.length === 0}
-                    onClick={() => setIsPreAuthOpen(true)}
+                    onClick={() => (subscription.blocked ? alert(subscription.notice) : setIsPreAuthOpen(true))}
                     className="w-full py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 font-bold text-xs rounded-xl transition-all border border-slate-700 flex flex-col items-center justify-center"
                   >
                     <span>Save as Unpaid</span>
@@ -1837,6 +1877,12 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               </div>
             </div>
           </div>
+        )}
+        {activeTab === 'pos' && isPhone && (
+          <button onClick={() => setCartOpen(true)} className="shrink-0 m-3 py-3.5 px-4 rounded-xl bg-amber-500 text-slate-950 font-extrabold text-sm flex justify-between">
+            <span>View order ({cart.reduce((n: number, i: any) => n + i.qty, 0)})</span>
+            <span>{money(grandTotal)}</span>
+          </button>
         )}
 
         {/* VIEW 2: OPEN TABS MANAGEMENT */}
@@ -2404,7 +2450,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-extrabold text-slate-100">Sales & Profit</h2>
-                  <p className="text-sm text-slate-400">See how much money the Bar and the Wholesale are making</p>
+                  <p className="text-sm text-slate-400">See how much money your business is making</p>
                 </div>
                 <button onClick={handleExportExcel} disabled={exporting} className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold disabled:opacity-60">
                   <Download className="h-4 w-4" /> {exporting ? 'Preparing Excel…' : 'Download Excel (all sales, staff, expenses)'}
@@ -2513,7 +2559,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                       <XAxis dataKey="time" stroke="#94a3b8" />
                       <YAxis stroke="#94a3b8" />
                       <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155' }} />
-                      <Bar dataKey="retailSales" name="Wholesale" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="retailSales" name={WS_LABEL} fill="#6366f1" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -2555,7 +2601,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
 
       {/* --- MODALS --- */}
 
-      {editItem && isOwner && <ItemEditModal item={editItem} currency={CURRENCY} packNames={config.packNames} onSave={handleSaveEdit} onClose={() => setEditItem(null)} />}
+      {editItem && isOwner && <ItemEditModal vatOn={config.vatOn} item={editItem} currency={CURRENCY} packNames={config.packNames} onSave={handleSaveEdit} onClose={() => setEditItem(null)} />}
 
       {restockItem && (
         <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
@@ -3146,6 +3192,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
               </div>
             </div>
 
+            {config.vatOn && <ZraFields value={newItem} onChange={p => setNewItem((n: any) => ({ ...n, ...p }))} />}
             <button
               type="submit"
               className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs rounded-xl transition-all shadow-lg shadow-amber-500/20 mt-4"
@@ -3187,6 +3234,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                 <span>Tax ({Math.round(TAX_RATE * 100)}%)</span>
                 <span className="font-mono">{money(currentReceipt.tax)}</span>
               </div>
+              {currentReceipt.vat > 0 && <div className="flex justify-between text-slate-400"><span>VAT included in total</span><span className="font-mono">{money(currentReceipt.vat)}</span></div>}
               <div className="flex justify-between text-slate-100 font-bold text-sm pt-1">
                 <span>Total Paid ({currentReceipt.paymentMethod})</span>
                 <span className="font-mono text-amber-400">{money(currentReceipt.grandTotal)}</span>
@@ -3214,6 +3262,8 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
                 {waError && <p className="text-[11px] text-rose-400">{waError}</p>}
               </div>
             )}
+
+            <BtPrintButton receipt={() => ({ ...receiptForOutput(currentReceipt), business, businessName: bizName || BRAND.product, product: BRAND.product, tax: currentReceipt.tax, taxPct: Math.round(TAX_RATE * 100), money })} />
 
             <div className="flex gap-2 pt-2">
               <button
