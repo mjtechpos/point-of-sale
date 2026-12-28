@@ -25,7 +25,8 @@ export function useSubscription(storeId: string) {
     check();
     const timer = setInterval(check, 5 * 60000);
     window.addEventListener('online', check);
-    return () => { clearInterval(timer); window.removeEventListener('online', check); };
+    window.addEventListener('subscription-check', check);
+    return () => { clearInterval(timer); window.removeEventListener('online', check); window.removeEventListener('subscription-check', check); };
   }, [storeId]);
 
   let daysLeft: number | null = null;
@@ -34,7 +35,7 @@ export function useSubscription(storeId: string) {
     daysLeft = Math.round((new Date(`${info.paid_until}T00:00:00`).getTime() - today.getTime()) / 86400000);
   }
   const blocked = !!info?.deletion || !!info?.suspended || (daysLeft !== null && daysLeft < -GRACE_DAYS);
-  const notice = info?.deletion ? `This shop is closed and will be deleted on or after ${info.deletion}. The owner can cancel in Settings.`
+  const notice = info?.deletion ? `This shop is closed and will be deleted on or after ${info.deletion}. The owner can cancel in Team.`
     : blocked ? 'Subscription expired or suspended. New sales are stopped. Your records are safe; contact your provider.'
     : daysLeft === null || daysLeft > WARN_DAYS ? ''
     : daysLeft >= 0 ? `Subscription ends ${daysLeft === 0 ? 'today' : `in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`}.`

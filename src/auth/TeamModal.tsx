@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { supabase } from '../sync/supabase';
 import { hashPassword, newSalt, uid } from './crypto';
 import { fetchTeam } from './tenant';
+import DeleteShop from '../DeleteShop';
 
 /** Owner-only. Cloud mode: change roles of people who exist in Supabase. Local mode: add/remove staff on this device. */
 export default function TeamModal({ auth, onClose }: { auth: any; onClose: () => void }) {
@@ -80,7 +81,7 @@ export default function TeamModal({ auth, onClose }: { auth: any; onClose: () =>
           <button onClick={onClose} className="text-slate-500 hover:text-slate-300"><X className="h-5 w-5" /></button>
         </div>
         <p className="text-xs text-slate-400">
-          <b>Owner</b> can do everything. <b>Staff</b> can sell, save unpaid orders, record money spent, give refunds, and see stock and sales (not costs, profit or Close Day).
+          <b>Owner</b> can do everything. <b>Staff</b> can sell, save unpaid orders, record money spent, give refunds, and see stock and sales (not costs, profit or Close Day).{supabase && <> <b>Auditor</b> can see and export the records but cannot change anything.</>}
         </p>
 
         {supabase ? (
@@ -91,7 +92,7 @@ export default function TeamModal({ auth, onClose }: { auth: any; onClose: () =>
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0"><p className="text-sm font-bold truncate">{p.name || p.email}</p><p className="text-xs text-slate-500 truncate">{p.email}</p></div>
                     <select disabled={p.id === user.id || busy} value={p.role} onChange={e => act({ action: 'update', id: p.id, role: e.target.value }, 'Role saved.')} className={input}>
-                      <option value="staff">Staff</option><option value="owner">Owner</option>
+                      <option value="staff">Staff</option><option value="owner">Owner</option><option value="auditor">Auditor</option>
                     </select>
                   </div>
                   <div className="flex gap-4 text-xs">
@@ -107,7 +108,7 @@ export default function TeamModal({ auth, onClose }: { auth: any; onClose: () =>
               <input className={input} placeholder="Name" value={cloudForm.name} onChange={e => setCloudForm({ ...cloudForm, name: e.target.value })} required />
               <input className={input} type="email" placeholder="Email" value={cloudForm.email} onChange={e => setCloudForm({ ...cloudForm, email: e.target.value })} required />
               <input className={input} type="text" placeholder="Password (6+ characters)" value={cloudForm.password} onChange={e => setCloudForm({ ...cloudForm, password: e.target.value })} required />
-              <select className={input} value={cloudForm.role} onChange={e => setCloudForm({ ...cloudForm, role: e.target.value })}><option value="staff">Staff</option><option value="owner">Owner</option></select>
+              <select className={input} value={cloudForm.role} onChange={e => setCloudForm({ ...cloudForm, role: e.target.value })}><option value="staff">Staff</option><option value="owner">Owner</option><option value="auditor">Auditor</option></select>
               <button disabled={busy} className="col-span-2 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-extrabold text-sm rounded-xl">{busy ? 'Please wait…' : 'Add account'}</button>
             </form>
             <p className="text-[11px] text-slate-500">They sign in with this email and password. They need internet the first time on each phone or computer. If you remove someone, they are signed out when their device is next online.</p>
@@ -132,6 +133,7 @@ export default function TeamModal({ auth, onClose }: { auth: any; onClose: () =>
           </>
         )}
         {msg && <p className="text-xs text-amber-400 break-words">{msg}</p>}
+        <DeleteShop storeId={auth.businessId} shopName={auth.business?.name || ''} />
       </div>
     </div>
   );

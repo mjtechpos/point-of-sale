@@ -22,11 +22,13 @@ export default function DeleteShop({ storeId, shopName }: { storeId: string; sho
     const r = await supabase!.rpc('request_shop_deletion', { b: storeId, typed_name: name });
     if (r.error) throw r.error;
     setDue(r.data); setPassword('');
+    window.dispatchEvent(new Event('subscription-check'));
   });
   const cancel = () => run(async () => {
     const r = await supabase!.rpc('cancel_shop_deletion', { b: storeId });
     if (r.error) throw r.error;
     setDue(null); setMsg('Deletion cancelled. Close and reopen the app.');
+    window.dispatchEvent(new Event('subscription-check'));
   });
   const input = 'w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100';
   return (

@@ -8,8 +8,9 @@ import { supabase } from '../sync/supabase';
 import { hashPassword, newSalt, uid } from './crypto';
 import { BUSINESS_TYPES, configForType } from '../presets';
 import { LEGACY_BUSINESS_ID, Membership, createBusiness, fetchMemberships, fetchTeam, normalizeMemberships, workspaceKey } from './tenant';
+import TermsAgree, { TERMS_VERSION } from '../terms';
 
-export type Role = 'owner' | 'staff';
+export type Role = 'owner' | 'staff' | 'auditor';
 export interface User { id: string; email: string; name: string; role: Role }
 
 /**
@@ -107,7 +108,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
   if (account && session && myBusiness) {
     const user: User = {
       id: account.id, email: account.email, name: account.name,
-      role: myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
+      role: myBusiness.role === 'auditor' ? 'auditor' : myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
     };
     // the people of THIS business only, each with their role here
     const people = staff.filter((s: any) => membershipsOf(s).some(m => m.businessId === sessionBiz))
@@ -242,7 +243,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
     if (!bizForm.type) { setMsg('Choose your business type.'); return; }
     if (password.length < 6) { setMsg('Password must be at least 6 characters.'); return; }
     const mail = norm(email);
-    const { data, error } = await supabase.auth.signUp({ email: mail, password, options: { data: { name: name.trim() } } });
+    const { data, error } = await supabase.auth.signUp({ email: mail, password, options: { data: { name: name.trim(), terms_version: TERMS_VERSION } } });
     if (error) { setMsg(error.message); return; }
     if (!data.session || !data.user) {
       // the project asks for the email to be confirmed first: remember the business, finish at the first sign-in
@@ -352,6 +353,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
                 {BUSINESS_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
             </div>
+            <TermsAgree />
             <button className={primary} disabled={busy}>Register my shop</button>
             <p className="text-[11px] text-slate-500">You become the owner. Everything is saved on this device.</p>
           </form>
@@ -424,6 +426,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
                 {BUSINESS_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
               </select>
             </div>
+            <TermsAgree />
             <button className={primary} disabled={busy}>{busy ? 'Creating…' : 'Create account'}</button>
             <button type="button" className={link} onClick={() => { setScreen('login'); setMsg(''); }}>Back to sign in</button>
           </form>
@@ -434,10 +437,10 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
             {membershipsOf(pending.acc).some(m => m.role === 'owner') && rolePicker}
             <p className={label}>Which shop?</p>
             {membershipsOf(pending.acc).filter(m => asRole !== 'owner' || m.role === 'owner' || !membershipsOf(pending.acc).some(x => x.role === 'owner')).map(m => (
-              <button key={m.businessId} type="button" onClick={() => enterBusiness(pending.acc, m, m.role === 'owner' ? asRole : 'staff')}
+              <button key={m.businessId} type="button" onClick={() => enterBusiness(pending.acc, m, m.role === 'owner' ? asRole : m.role)}
                 className="w-full text-left bg-slate-950 border border-slate-800 hover:border-amber-500 rounded-xl px-4 py-3 transition-colors">
                 <p className="text-sm font-bold text-slate-100">{m.name}</p>
-                <p className="text-[11px] text-slate-500">{m.role !== 'owner' ? 'Staff' : m.businessId === membershipsOf(pending.acc).find(x => x.role === 'owner')?.businessId ? 'Main shop, opens with your sign-in password' : 'Second shop, has its own password'}</p>
+                <p className="text-[11px] text-slate-500">{m.role === 'auditor' ? 'Auditor, view only' : m.role !== 'owner' ? 'Staff' : m.businessId === membershipsOf(pending.acc).find(x => x.role === 'owner')?.businessId ? 'Main shop, opens with your sign-in password' : 'Second shop, has its own password'}</p>
               </button>
             ))}
             {supabase && membershipsOf(pending.acc).filter(m => m.role === 'owner').length < 2 && !membershipsOf(pending.acc).some(m => m.role === 'staff') && <button type="button" className={link} onClick={() => { setBizForm({ name: '', type: '' }); setPending({ acc: pending.acc, mode: 'setup' }); }}>+ Add another shop</button>}

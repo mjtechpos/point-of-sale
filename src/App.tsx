@@ -66,6 +66,9 @@ import { STORE_ID } from './sync/supabase';
 import { useSupabaseSync } from './sync/useSupabaseSync';
 import SyncModal from './sync/SyncModal';
 import TeamModal from './auth/TeamModal';
+import { useSubscription } from './subscription';
+import { LegalDocs } from './terms';
+import AuditorView from './AuditorView';
 import CalendarView from './CalendarView';
 import StockHistoryModal from './StockHistoryModal';
 import ShiftRecordModal from './ShiftRecordModal';
@@ -173,6 +176,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
   const WS_LABEL = BUSINESS_TYPES.find(t => t.id === auth?.business?.type)?.label || 'Shop'; // shown per business (e.g. Pharmacy, Bar / liquor store); internal id stays 'retail' so saved data and Supabase store ids keep working
   const storeId: string = auth?.businessId || `${STORE_ID}-${workspace}`; // the business id IS the cloud store id
   const isWide = useMediaQuery('(min-width: 1024px)'); // sidebar expanded (labels + 256px)
+  const { blocked: salesBlocked, notice: subNotice } = useSubscription(storeId);
   // Navigation State
   const [activeTab, setActiveTab] = useState('pos'); // 'pos', 'tabs', 'inventory', 'eod', 'analytics'
   const [mode, setMode] = useState(WS); // fixed to this workspace
@@ -366,6 +370,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     credit: { customers: creditCustomers, setCustomers: setCreditCustomers, policy: creditPolicy, setPolicy: setCreditPolicy },
     collections: { sales: setSalesHistory, closed_shifts: setClosedShifts, stock_log: setStockLog, expenses: setExpenses, refunds: setRefunds, drawers: setDrawers, credit_payments: setCreditPayments },
     config: configRaw, setConfig, configDefault: withConfigDefaults(null, auth?.business?.type), storeId, workspace,
+    readOnly: user.role === 'auditor',
   });
   const [showSync, setShowSync] = useState(false);
   const [showTeam, setShowTeam] = useState(false);
@@ -560,7 +565,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     return t;
   }, [liveCreditPayments, shiftKey, isOwner, user.id, shiftCollected]);
 
-  const drawerStaff = useMemo(() => (auth?.staff || []).map((x: any) => ({ id: x.id, name: x.name || x.email, role: x.role })), [auth?.staff]);
+  const drawerStaff = useMemo(() => (auth?.staff || []).filter((x: any) => x.role !== 'auditor').map((x: any) => ({ id: x.id, name: x.name || x.email, role: x.role })), [auth?.staff]);
   const shiftDrawers = useMemo(() => drawers.filter((d: any) => d.closedAt >= shiftStart && (!d.deviceId || d.deviceId === deviceId)), [drawers, shiftStart, deviceId]);
 
   // ---------- REFUNDS ----------
@@ -960,6 +965,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
   // Complete Order & Deduct Inventory + Track Units Sold
   const handleCompleteOrder = () => {
     if (cart.length === 0) return;
+    if (salesBlocked) { alert(subNotice); return; }
 
     // Cash only: if the till person typed what the customer handed over, it must cover the total. Blank = exact money.
     const tendered = paymentMethod === 'cash' && amountReceived.trim() !== '' ? Number(amountReceived) : null;
@@ -1376,6 +1382,14 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
     });
   }, [scopedProducts, mode, selectedSubcat, searchQuery]);
 
+  // Auditors get a read-only screen: none of the till is rendered for them.
+  if (user.role === 'auditor') {
+    return <AuditorView money={money} currency={CURRENCY} name={user.name} shop={bizName || auth?.business?.name} workspace={workspace}
+      sales={salesHistory} refunds={refunds} expenses={expenses} creditPayments={creditPayments} customers={creditCustomers} ledger={creditLedger}
+      closedShifts={closedShifts} stockLog={stockLog} drawers={drawers} openDrawers={openDrawers} products={scopedProducts} staff={auth?.staff || []}
+      syncLabel={sync.label} onRefresh={sync.syncNow} onLogout={auth.logout} />;
+  }
+
   return (
     <div className="app-bg flex h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden select-none">
       
@@ -1492,6 +1506,11 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
 
       {/* MAIN VIEW AREA */}
       <main className="app-main flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-950">
+        {subNotice && (
+          <div role="alert" className={`shrink-0 px-6 py-2 text-xs font-bold border-b ${salesBlocked ? 'bg-rose-500/10 text-rose-400 border-rose-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'}`}>
+            {subNotice}
+          </div>
+        )}
         
         {(activeTab === 'tabs' || activeTab === 'credits') && (
           <div className="shrink-0 px-6 pt-4 flex gap-2">
@@ -1888,6 +1907,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
 
                       <button
                         onClick={() => {
+                          if (salesBlocked) { alert(subNotice); return; }
                           const loadedCart = tab.items.map(ti => {
                             const found = products.find(p => p.id === ti.productId) || products.find(p => p.name === ti.name);
                             const { photo: _ph, ...match } = (found || { id: 'temp-' + Math.random(), stock: 99 }) as any;
@@ -2696,6 +2716,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
             <h3 className="text-xl font-extrabold text-slate-100 mb-2">Settings</h3>
             <button onClick={() => { setShowSettings(false); setShowBusiness(true); }} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-slate-200 text-sm font-bold"><Store className="h-5 w-5" /> Business details</button>
             <button onClick={() => { setShowSettings(false); setShowTeam(true); }} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 text-slate-200 text-sm font-bold"><UserCog className="h-5 w-5" /> Team</button>
+            <LegalDocs />
             <button onClick={() => setShowSettings(false)} className="w-full py-2 text-xs text-slate-500 hover:text-slate-300">Close</button>
           </div>
         </div>
@@ -3001,6 +3022,7 @@ export default function App({ user, auth, workspace, theme, onToggleTheme }: any
 
             <button
               onClick={() => {
+                if (salesBlocked) { alert(subNotice); return; }
                 if (!customerName) {
                   alert('Please type the customer or table name.');
                   return;
