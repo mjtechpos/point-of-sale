@@ -3,11 +3,22 @@
  * Works in Chrome (Android 138+ and desktop) over HTTPS. Not in the Android WebView, iOS, or for BLE-only printers.
  */
 import { useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Bluetooth } from 'lucide-react';
 import { BusinessInfo, EMPTY_BUSINESS } from './brand';
 
 const serial = () => (navigator as any).serial;
 let port: any = null;
+
+// Inside the Android app there is no Web Serial: a small native plugin does the sending.
+const native = Capacitor.getPlatform() === 'android';
+const BtPrinter = registerPlugin<{
+  list(): Promise<{ devices: { name: string; address: string }[] }>;
+  print(o: { address: string; data: string }): Promise<void>;
+}>('BtPrinter');
+const SAVED = 'bt-printer';
+const savedPrinter = () => { try { return localStorage.getItem(SAVED) || ''; } catch { return ''; } };
+const base64 = (b: Uint8Array) => btoa(Array.from(b, x => String.fromCharCode(x)).join(''));
 
 // Cheap printers only understand plain ASCII.
 const ascii = (v: unknown) => String(v ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -105,18 +116,39 @@ async function send(data: Uint8Array) {
 export function BtPrintButton({ receipt }: { receipt: () => any }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  if (!serial()) return null;
-  const print = async () => {
+  const [printers, setPrinters] = useState<{ name: string; address: string }[] | null>(null);
+  if (!native && !serial()) return null;
+
+  const run = async (fn: () => Promise<void>) => {
     setBusy(true); setError('');
-    try { await send(receiptBytes(receipt())); }
-    catch (e: any) { if (e?.name !== 'NotFoundError') setError('Could not print. Check the printer is on and paired, then tap again.'); }
+    try { await fn(); }
+    catch (e: any) { if (e?.name !== 'NotFoundError') setError(native && e?.message ? e.message : 'Could not print. Check the printer is on and paired, then tap again.'); }
     finally { setBusy(false); }
   };
+  const choose = async () => {
+    const { devices } = await BtPrinter.list();
+    if (!devices.length) throw new Error("Pair the printer in the phone's Bluetooth settings first.");
+    setPrinters(devices);
+  };
+  const toPrinter = async (address: string) => {
+    await BtPrinter.print({ address, data: base64(receiptBytes(receipt())) });
+    try { localStorage.setItem(SAVED, address); } catch { /* ask again next time */ }
+    setPrinters(null);
+  };
+  const print = () => run(async () => {
+    if (!native) return send(receiptBytes(receipt()));
+    if (savedPrinter()) return toPrinter(savedPrinter());
+    await choose();
+  });
   return (
     <div className="space-y-1">
       <button onClick={print} disabled={busy} className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5">
         <Bluetooth className="h-4 w-4" /> {busy ? 'Printing…' : 'Print to Bluetooth printer'}
       </button>
+      {printers?.map(p => (
+        <button key={p.address} disabled={busy} onClick={() => run(() => toPrinter(p.address))} className="w-full py-2 rounded-xl bg-slate-800 text-slate-100 text-xs font-bold">{p.name || p.address}</button>
+      ))}
+      {native && !printers && savedPrinter() && <button onClick={() => run(choose)} className="text-[11px] text-slate-400 underline">Change printer</button>}
       {error && <p className="text-[11px] text-rose-400">{error}</p>}
     </div>
   );

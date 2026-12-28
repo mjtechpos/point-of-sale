@@ -17,8 +17,10 @@ export function useSubscription(storeId: string) {
       const { data, error } = await supabase.rpc('my_business_status', { b: storeId });
       if (error) return; // keep what we knew
       const row = data?.[0] || null;
-      try { localStorage.setItem(key, JSON.stringify(row)); } catch { /* storage full */ }
-      setInfo(row);
+      const del = await supabase.rpc('my_shop_deletion', { b: storeId });
+      const next = !del.error && del.data ? { ...row, deletion: del.data } : row;
+      try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* storage full */ }
+      setInfo(next);
     };
     check();
     const timer = setInterval(check, 5 * 60000);
@@ -31,8 +33,9 @@ export function useSubscription(storeId: string) {
     const today = new Date(); today.setHours(0, 0, 0, 0);
     daysLeft = Math.round((new Date(`${info.paid_until}T00:00:00`).getTime() - today.getTime()) / 86400000);
   }
-  const blocked = !!info?.suspended || (daysLeft !== null && daysLeft < -GRACE_DAYS);
-  const notice = blocked ? 'Subscription expired or suspended. New sales are stopped. Your records are safe; contact your provider.'
+  const blocked = !!info?.deletion || !!info?.suspended || (daysLeft !== null && daysLeft < -GRACE_DAYS);
+  const notice = info?.deletion ? `This shop is closed and will be deleted on or after ${info.deletion}. The owner can cancel in Settings.`
+    : blocked ? 'Subscription expired or suspended. New sales are stopped. Your records are safe; contact your provider.'
     : daysLeft === null || daysLeft > WARN_DAYS ? ''
     : daysLeft >= 0 ? `Subscription ends ${daysLeft === 0 ? 'today' : `in ${daysLeft} day${daysLeft === 1 ? '' : 's'}`}.`
     : `Subscription ended. Sales stop in ${GRACE_DAYS + daysLeft + 1} day(s).`;

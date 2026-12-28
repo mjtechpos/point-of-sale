@@ -29,7 +29,7 @@ const run = fn => async () => { msg.textContent = ''; try { await fn(); } catch 
 async function call(body) {
   const { data, error } = await db.functions.invoke('platform-admin', { body });
   if (error) throw new Error((await error.context?.json?.().catch(() => null))?.error || error.message);
-  render(data.rows, data.history);
+  render(data.rows, data.history, data.deletions);
 }
 
 function login() {
@@ -55,10 +55,10 @@ async function twoFactor() {
   }) }));
 }
 
-function render(rows, history) {
+function render(rows, history, deletions) {
   const day = d => d ? new Date(d).toLocaleDateString() : 'never';
   const out = el('button', { textContent: 'Sign out', onclick: run(async () => { await db.auth.signOut(); login(); }) });
-  show(out, el('p', { textContent: `${rows.length} businesses` }), ...rows.map(b => {
+  show(out, el('p', { textContent: `${rows.length} businesses` }), ...pending(deletions), ...rows.map(b => {
     const amount = el('input', { type: 'number', placeholder: 'Amount (K)' });
     const months = el('input', { type: 'number', value: 1, min: 1, max: 36, title: 'Months' });
     const ref = el('input', { placeholder: 'Mobile money reference' });
@@ -93,6 +93,20 @@ function render(rows, history) {
       }) }));
   }), el('h3', { textContent: 'Recent actions' }),
     ...history.map(h => el('p', { textContent: `${day(h.at)}: ${rows.find(r => r.id === h.business_id)?.name || ''}, ${h.action}` })));
+}
+
+function pending(list) {
+  if (!list.length) return [];
+  const today = new Date().toLocaleDateString('en-CA');
+  return [el('h3', { textContent: 'Waiting to be deleted' }), ...list.map(d => el('article', {},
+    el('p', { textContent: `${d.business_name} · asked by ${d.requested_by} · due ${d.due_on}` }),
+    el('button', { textContent: 'Cancel deletion', onclick: run(async () => {
+      if (confirm(`Keep ${d.business_name}?`)) await call({ action: 'cancelDeletion', businessId: d.business_id });
+    }) }),
+    ' ',
+    el('button', { textContent: 'Delete permanently', hidden: d.due_on > today, onclick: run(async () => {
+      if (prompt(`This cannot be undone. Type ${d.business_name} to delete it.`) === d.business_name) await call({ action: 'purge', businessId: d.business_id });
+    }) })))];
 }
 
 // fix a payment entered by mistake

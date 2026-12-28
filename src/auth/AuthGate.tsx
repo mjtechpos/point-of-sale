@@ -9,7 +9,7 @@ import { hashPassword, newSalt, uid } from './crypto';
 import { BUSINESS_TYPES, configForType } from '../presets';
 import { LEGACY_BUSINESS_ID, Membership, createBusiness, fetchMemberships, fetchTeam, normalizeMemberships, workspaceKey } from './tenant';
 
-export type Role = 'owner' | 'staff' | 'auditor';
+export type Role = 'owner' | 'staff';
 export interface User { id: string; email: string; name: string; role: Role }
 
 /**
@@ -18,7 +18,7 @@ export interface User { id: string; email: string; name: string; role: Role }
  */
 const membershipsOf = (acc: any): Membership[] =>
   acc?.memberships === undefined
-    ? [{ businessId: LEGACY_BUSINESS_ID, name: 'My business', type: 'komboni', role: acc?.role === 'owner' || acc?.role === 'auditor' ? acc.role : 'staff' }]
+    ? [{ businessId: LEGACY_BUSINESS_ID, name: 'My business', type: 'komboni', role: acc?.role === 'owner' ? 'owner' : 'staff' }]
     : normalizeMemberships(acc.memberships);
 
 // Owner recovery code: lets the OWNER set a new password on this device with no internet or email.
@@ -107,7 +107,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
   if (account && session && myBusiness) {
     const user: User = {
       id: account.id, email: account.email, name: account.name,
-      role: myBusiness.role === 'auditor' ? 'auditor' : myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
+      role: myBusiness.role === 'owner' && session.role === 'owner' ? 'owner' : 'staff', // never above the account's real role in THIS business
     };
     // the people of THIS business only, each with their role here
     const people = staff.filter((s: any) => membershipsOf(s).some(m => m.businessId === sessionBiz))
@@ -147,7 +147,6 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
 
   /** Final gate: the business and the role chosen on the sign-in screen. */
   const enterBusiness = (acc: any, m: Membership, role: Role = m.role) => {
-    if (m.role === 'auditor') role = 'auditor';
     if (role === 'owner' && m.role !== 'owner') { setMsg('You are staff here, not the owner.'); return false; }
     // The sign-in password opens the owner's FIRST shop. Only the second shop asks for its own password.
     const firstOwned = membershipsOf(acc).find(x => x.role === 'owner');
@@ -438,7 +437,7 @@ export default function AuthGate({ theme, onToggleTheme, children }: {
               <button key={m.businessId} type="button" onClick={() => enterBusiness(pending.acc, m, m.role === 'owner' ? asRole : 'staff')}
                 className="w-full text-left bg-slate-950 border border-slate-800 hover:border-amber-500 rounded-xl px-4 py-3 transition-colors">
                 <p className="text-sm font-bold text-slate-100">{m.name}</p>
-                <p className="text-[11px] text-slate-500">{m.role === 'auditor' ? 'Auditor, view only' : m.role !== 'owner' ? 'Staff' : m.businessId === membershipsOf(pending.acc).find(x => x.role === 'owner')?.businessId ? 'Main shop, opens with your sign-in password' : 'Second shop, has its own password'}</p>
+                <p className="text-[11px] text-slate-500">{m.role !== 'owner' ? 'Staff' : m.businessId === membershipsOf(pending.acc).find(x => x.role === 'owner')?.businessId ? 'Main shop, opens with your sign-in password' : 'Second shop, has its own password'}</p>
               </button>
             ))}
             {supabase && membershipsOf(pending.acc).filter(m => m.role === 'owner').length < 2 && !membershipsOf(pending.acc).some(m => m.role === 'staff') && <button type="button" className={link} onClick={() => { setBizForm({ name: '', type: '' }); setPending({ acc: pending.acc, mode: 'setup' }); }}>+ Add another shop</button>}

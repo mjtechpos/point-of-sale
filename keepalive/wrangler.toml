@@ -1,0 +1,11 @@
+name = "pos-keepalive"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+crons = ["0 6 * * *"]   # every day at 08:00 Zambia time
+
+[vars]   # public values only, never the service-role key
+SUPABASE_URL = "https://xkgsxnebzplrxxzbczrv.supabase.co"
+SUPABASE_KEY = "sb_publishable_GniJ8JDD8REME6FcDTIQhQ_2lpsMiNm"

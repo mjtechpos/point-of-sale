@@ -32,12 +32,21 @@ Deno.serve(async req => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return reply({ error: 'Choose a date' }, 400);
       ok(await db.from('platform_accounts').upsert({ business_id: businessId, paid_until: date }));
       await log(`paid until set to ${date}`);
+    } else if (action === 'cancelDeletion') {
+      ok(await db.from('platform_deletions').update({ cancelled_at: new Date().toISOString() }).eq('business_id', businessId).is('cancelled_at', null).is('purged_at', null));
+      await log('cancel deletion');
+    } else if (action === 'purge') {
+      const orphans = ok(await db.rpc('platform_purge_shop', { b: businessId })) as any[];
+      let failed = 0;
+      for (const id of orphans) if ((await db.auth.admin.deleteUser(typeof id === 'string' ? id : id.platform_purge_shop)).error) failed++;
+      await log(`shop deleted${failed ? `; ${failed} login(s) need removing by hand` : ''}`);
     } else if (action !== 'list') return reply({ error: 'Unknown action' }, 400);
 
     const businesses = ok(await db.from('businesses').select('id,name,business_type,created_at').order('created_at', { ascending: false })) as any[];
     const accounts = ok(await db.from('platform_accounts').select('*')) as any[];
     const payments = ok(await db.from('platform_payments').select('*').order('paid_at', { ascending: false }).limit(1000)) as any[];
     const history = ok(await db.from('platform_log').select('action,business_id,at').order('at', { ascending: false }).limit(50)) as any[];
+    const deletions = ok(await db.from('platform_deletions').select('*').is('cancelled_at', null).is('purged_at', null).order('due_on')) as any[];
     const rows = await Promise.all(businesses.map(async b => {
       const members = ok(await db.from('memberships').select('role, profiles(name,email)').eq('business_id', b.id)) as any[];
       const last = ok(await db.from('sales').select('created_at').eq('store_id', b.id).order('created_at', { ascending: false }).limit(1)) as any[];
@@ -48,7 +57,7 @@ Deno.serve(async req => {
         owners: members.filter(m => m.role === 'owner').map(m => `${m.profiles?.name || ''} ${m.profiles?.email || ''}`.trim()),
       };
     }));
-    return reply({ rows, history });
+    return reply({ rows, history, deletions });
   } catch (e) {
     return reply({ error: (e as Error).message }, 500);
   }
